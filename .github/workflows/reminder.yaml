@@ -1,20 +1,87 @@
-name: Telegram reminder
+name: Tele-minder automation
 on:
   schedule:
-    - cron: '0 */4,8-20 * * *'
+    - cron: '0 7 * * *'
+    - cron: '0 8 * * *'
+    - cron: '0 9 * * 1'
+    - cron: '0 10 1 1 *'
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: Task scope to run
+        required: true
+        type: choice
+        options:
+          - daily
+          - weekly_audit
+          - gmail_reminder
+          - yearly
+        default: daily
+
+permissions:
+  contents: read
 
 jobs:
   reminder:
     runs-on: ubuntu-latest
+    concurrency:
+      group: tele-minder-${{ github.event.schedule == '0 7 * * *' && 'gmail_reminder' || github.event.schedule == '0 9 * * 1' && 'weekly_audit' || github.event.schedule == '0 10 1 1 *' && 'yearly' || inputs.scope || 'daily' }}
+      cancel-in-progress: false
     steps:
       - name: Checkout
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
-      - name: Install Python packages
-        run: pip install -r requirements.txt
-
-      - name: Run Python script with env vars
+      - name: Select scope and idempotency period
+        id: scope
+        shell: bash
+        env:
+          EVENT_SCHEDULE: ${{ github.event.schedule }}
+          INPUT_SCOPE: ${{ inputs.scope }}
         run: |
-          export TELEGRAM_TOKEN=${{ secrets.TELEGRAM_TOKEN }}
-          export CHAT_ID=${{ secrets.CHAT_ID }}
-          python3 reminder.py
+          set -euo pipefail
+          if [[ -n "$INPUT_SCOPE" ]]; then
+            scope="$INPUT_SCOPE"
+          else
+            case "$EVENT_SCHEDULE" in
+              '0 7 * * *') scope='gmail_reminder' ;;
+              '0 9 * * 1') scope='weekly_audit' ;;
+              '0 10 1 1 *') scope='yearly' ;;
+              *) scope='daily' ;;
+            esac
+          fi
+          case "$scope" in
+            daily|gmail_reminder) period="$(date -u +%F)" ;;
+            weekly_audit) period="$(date -u +%G-W%V)" ;;
+            yearly) period="$(date -u +%Y)" ;;
+            *) echo "Unsupported scope: $scope" >&2; exit 2 ;;
+          esac
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "period=$period" >> "$GITHUB_OUTPUT"
+
+      - name: Restore idempotency state
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/teleminder-state
+          key: teleminder-${{ steps.scope.outputs.scope }}-${{ steps.scope.outputs.period }}
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Run selected scope
+        env:
+          TELEMINDER_STATE_DIR: ${{ runner.temp }}/teleminder-state
+          DAILY_TASKS: ${{ vars.DAILY_TASKS }}
+          WEEKLY_REPORTS: ${{ vars.WEEKLY_REPORTS }}
+          YEARLY_TASKS: ${{ vars.YEARLY_TASKS }}
+          GMAIL_REMINDERS: ${{ secrets.GMAIL_REMINDERS }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+          GMAIL_USER: ${{ secrets.GMAIL_USER }}
+          GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+          GMAIL_TO: amirulmmiii@gmail.com
+        run: python reminder.py --scope "${{ steps.scope.outputs.scope }}"
