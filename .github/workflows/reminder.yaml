@@ -29,7 +29,7 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Select scope and idempotency period
         id: scope
@@ -59,13 +59,13 @@ jobs:
           echo "period=$period" >> "$GITHUB_OUTPUT"
 
       - name: Restore idempotency state
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ${{ runner.temp }}/teleminder-state
           key: teleminder-${{ steps.scope.outputs.scope }}-${{ steps.scope.outputs.period }}
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.12'
 
